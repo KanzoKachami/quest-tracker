@@ -19,7 +19,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="ru">
       <body className="min-h-screen bg-zinc-950 text-zinc-100 antialiased">
-        <main className="mx-auto max-w-md px-4 pb-16 pt-[max(1.5rem,env(safe-area-inset-top))]">
+        <main className="mx-auto max-w-md px-4 pb-16 pt-[calc(env(safe-area-inset-top)+2rem)]">
           {children}
         </main>
       </body>
