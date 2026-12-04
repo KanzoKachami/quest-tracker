@@ -1,25 +1,32 @@
-// Запрос к Gemini, ответ — сразу JSON
-const MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash'
+import { GoogleGenAI } from '@google/genai'
+
+// Тот же способ, что в Finance OS: официальный SDK понимает любой формат ключа (AIza…, AQ.…)
+const MODEL = process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite'
 
 export async function askGemini<T>(system: string, prompt: string): Promise<T> {
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': process.env.GEMINI_API_KEY!,
-      },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json', temperature: 0.4 },
-      }),
-      cache: 'no-store',
+  const apiKey = process.env.GEMINI_API_KEY
+  if (!apiKey) throw new Error('GEMINI_API_KEY не задан в Vercel')
+
+  const ai = new GoogleGenAI({ apiKey })
+  const MAX_ATTEMPTS = 3
+
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const res = await ai.models.generateContent({
+        model: MODEL,
+        contents: prompt,
+        config: { systemInstruction: system, responseMimeType: 'application/json', temperature: 0.4 },
+      })
+      return JSON.parse(res.text ?? '{}') as T
+    } catch (e) {
+      const raw = e instanceof Error ? e.message : String(e)
+      const overloaded = raw.includes('503') || raw.includes('UNAVAILABLE') || raw.toLowerCase().includes('high demand')
+      // 503 — временная перегрузка у Google, пробуем ещё раз с паузой
+      if (overloaded && attempt < MAX_ATTEMPTS) {
+        await new Promise((r) => setTimeout(r, attempt * 1500))
+        continue
+      }
+      throw e
     }
-  )
-  if (!res.ok) throw new Error(`Gemini ${res.status}: ${await res.text()}`)
-  const data = await res.json()
-  const text: string = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '{}'
-  return JSON.parse(text) as T
+  }
 }
