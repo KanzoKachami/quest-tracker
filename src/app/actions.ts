@@ -42,11 +42,21 @@ export async function completeStep(formData: FormData) {
   const questDone = count === 0
   await supabase
     .from('quests')
-    .update(questDone ? { last_progress_at: now, status: 'done' } : { last_progress_at: now })
+    .update(questDone ? { last_progress_at: now, status: 'done', done_at: now } : { last_progress_at: now })
     .eq('id', questId)
 
+  // в летопись — закрытый квест
+  if (questDone) {
+    const { data: q } = await supabase.from('quests').select('sphere').eq('id', questId).single()
+    await supabase.from('chronicle').upsert(
+      { title: questTitle, sphere: q?.sphere ?? null, done_on: now.slice(0, 10), source: 'app' },
+      { onConflict: 'user_id,title,done_on', ignoreDuplicates: true }
+    )
+  }
   revalidatePath('/')
-  if (questDone) redirect(`/?done=${encodeURIComponent(questTitle)}`)
+  const back = String(formData.get('back') ?? '/')
+  const sep = back.includes('?') ? '&' : '?'
+  redirect(questDone ? `${back}${sep}done=${encodeURIComponent(questTitle)}` : `${back}${sep}ok=1`)
 }
 
 export async function createGoal(formData: FormData) {
@@ -107,6 +117,12 @@ export async function createQuest(formData: FormData) {
 
 // ================= Этап 2: входящие + ИИ =================
 
+export async function getResources() {
+  const supabase = createClient()
+  const { data } = await supabase.from('settings').select('resources').maybeSingle()
+  return (data?.resources as string | null) ?? null
+}
+
 async function saveAiQuest(supabase: SupabaseClient, q: AiQuest) {
   const { data: quest } = await supabase
     .from('quests')
@@ -144,7 +160,7 @@ export async function captureInbox(formData: FormData) {
 
   let ai
   try {
-    ai = await questFromText(text)
+    ai = await questFromText(text, undefined, false, await getResources())
   } catch (e) {
     console.error(e)
     redirect('/?error=ai')
@@ -173,7 +189,7 @@ export async function answerInbox(formData: FormData) {
 
   let ai
   try {
-    ai = await questFromText(item.text, qa, true)
+    ai = await questFromText(item.text, qa, true, await getResources())
   } catch (e) {
     console.error(e)
     redirect(`/inbox/${id}?error=ai`)
@@ -197,7 +213,7 @@ export async function splitStuckStep(formData: FormData) {
 
   let ai
   try {
-    ai = await splitStep(quest.title, step.title, step.instruction)
+    ai = await splitStep(quest.title, step.title, step.instruction, await getResources())
   } catch (e) {
     console.error(e)
     redirect('/?error=ai')
